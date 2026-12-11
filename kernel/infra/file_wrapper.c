@@ -438,10 +438,13 @@ static const struct dentry_operations ksu_file_wrapper_d_ops = {
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 8, 0)
 #define ksu_anon_inode_create_getfile_compat anon_inode_create_getfile
+#define KSU_WRAPPER_HAS_PRIVATE_INODE 1
 #elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 16, 0) || defined(HAS_ANON_INODE_GETFILE_SECURE)
 #define ksu_anon_inode_create_getfile_compat anon_inode_getfile_secure
+#define KSU_WRAPPER_HAS_PRIVATE_INODE 1
 #else
 #define ksu_anon_inode_create_getfile_compat(a, b, c, d, e) anon_inode_getfile(a, b, c, d)
+#define KSU_WRAPPER_HAS_PRIVATE_INODE 0
 #endif
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 7, 0) && defined(MODULE)
@@ -527,11 +530,12 @@ int ksu_install_file_wrapper(int fd)
     // It should be safe to modify them since the file hasn't been published.
 
     struct inode *wrapper_inode = file_inode(wrapper_file);
+#if KSU_WRAPPER_HAS_PRIVATE_INODE
     // libc's stdio relies on the fstat() result of the fd to determine its buffer type.
     wrapper_inode->i_mode = file_inode(orig_file)->i_mode;
-    // Use ksu_file_sid to bypass SELinux check
 
-    // We use ksu_selinux_inode and lookup btf to workaround 6.6's ABI changes
+    // Use ksu_file_sid to bypass SELinux check.
+    // We use ksu_selinux_inode and lookup btf to workaround 6.6's ABI changes.
     // See more: https://android.googlesource.com/kernel/common/+/41c5b269af8b1f0bffcab7766a793f294ae6764e
     struct inode_security_struct *wrapper_sec = ksu_selinux_inode(wrapper_inode);
     if (IS_ERR(wrapper_sec)) {
@@ -540,8 +544,18 @@ int ksu_install_file_wrapper(int fd)
     }
     if (wrapper_sec)
         wrapper_sec->sid = ksu_file_sid;
-        // Install open file operation for inode.
+
+    // Install open file operation for inode.
     wrapper_inode->i_fop = &ksu_file_wrapper_inode_fops;
+#else
+    /*
+     * Without anon_inode_getfile_secure(), anon_inode_getfile() attaches the
+     * file to the shared global anon_inode_inode used by all signalfd/eventpoll/
+     * timerfd descriptors. Mutating i_mode, sid, or i_fop here would alter fstat()
+     * system-wide (e.g., breaking Android 17 zygote_next FD audits).
+     */
+    (void)wrapper_inode;
+#endif
 
     struct path *orig_path = kmalloc(sizeof(struct path), GFP_KERNEL);
     if (!orig_path) {
