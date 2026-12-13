@@ -1,4 +1,5 @@
 uid_t ksu_manager_appid = KSU_INVALID_APPID;
+bool ksu_manager_is_official;
 
 #define DATA_PATH_LEN 384 // 384 is enough for /data/app/<package>/base.apk
 
@@ -14,7 +15,7 @@ static void crown_manager(const char *apk, struct list_head *uid_data)
     list_for_each_entry (np, list, list) {
         if (strncmp(np->package, KSU_PACKAGE_NAME, KSU_MAX_PACKAGE_NAME) == 0) {
             pr_info("Crowning manager: uid=%d\n", np->uid);
-            ksu_set_manager_appid(np->uid);
+            ksu_set_manager_appid_ex(np->uid, false);
             break;
         }
     }

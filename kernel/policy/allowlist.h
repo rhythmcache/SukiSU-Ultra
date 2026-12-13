@@ -2,6 +2,9 @@
 #define __KSU_H_ALLOWLIST
 
 #define PER_USER_RANGE 100000
+
+struct ksu_get_uid_policy_snapshot_cmd;
+struct ksu_uid_policy;
 #define WEBVIEW_ZYGOTE_UID 1053
 #define FIRST_APPLICATION_UID 10000
 #define LAST_APPLICATION_UID 19999
@@ -34,6 +37,7 @@ bool __ksu_is_allow_uid_for_current(uid_t uid);
 #define ksu_is_allow_uid_for_current(uid) unlikely(__ksu_is_allow_uid_for_current(uid))
 
 bool ksu_get_allow_list(int *array, u16 length, u16 *out_length, u16 *out_total, bool allow);
+int ksu_get_uid_policy_snapshot(struct ksu_get_uid_policy_snapshot_cmd *cmd, struct ksu_uid_policy *entries);
 
 void ksu_prune_allowlist(bool (*is_uid_exist)(uid_t, char *, void *), void *data);
 void ksu_persistent_allow_list();

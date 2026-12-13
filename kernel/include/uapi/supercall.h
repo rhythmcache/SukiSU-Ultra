@@ -84,6 +84,10 @@ struct ksu_check_safemode_cmd {
     __u8 in_safe_mode; /* Output: true if in safe mode, false otherwise */
 };
 
+struct ksu_check_fastbootd_cmd {
+    __u8 requested; /* Output: true if fastbootd rescue was requested */
+};
+
 /* deprecated */
 struct ksu_get_allow_list_cmd {
     __u32 uids[128]; /* Output: array of allowed/denied UIDs */
@@ -168,6 +172,34 @@ struct ksu_get_sulog_fd_cmd {
     __u32 flags; /* Input: reserved for future use, must be 0 */
 };
 
+/* UID grants do not include checks that depend on a particular process. */
+struct ksu_uid_policy {
+    __u32 uid;
+    __u8 allow_su; /* Effective UID grant */
+    __u8 umount_modules; /* Effective module unmount policy */
+    __u16 reserved;
+};
+
+struct ksu_get_uid_policy_snapshot_cmd {
+    __aligned_u64 entries; /* Input: pointer to ksu_uid_policy array */
+    __aligned_u64 generation; /* Output: snapshot generation */
+    __u32 capacity; /* Input: array capacity in entries */
+    __u32 count; /* Output: required entry count */
+    __u32 manager_appid; /* Output: 0xffffffff if no manager */
+    __u8 default_umount_modules; /* Output: default for ordinary unrecorded UIDs */
+    __u8 reserved[3]; /* Input: must be 0; output: 0 */
+};
+
+struct ksu_get_uid_policy_event_fd_cmd {
+    __aligned_u64 generation; /* Input: last snapshot generation, or 0 for an initial event */
+    __u32 flags; /* Input: must be 0 */
+    __u32 reserved; /* Input: must be 0 */
+};
+
+struct ksu_uid_policy_event {
+    __aligned_u64 generation;
+};
+
 /*
  * Batch kernel image symbol lookup. Returns the number of symbols found; the
  * address of a symbol that does not exist in the running kernel is set to 0.
@@ -222,6 +254,9 @@ DECLARE(__u32, KSU_IOCTL_SET_INIT_PGRP, _IO('K', 19));
 DECLARE(__u32, KSU_IOCTL_GET_SULOG_FD, _IOW('K', 20, struct ksu_get_sulog_fd_cmd));
 DECLARE(__u32, KSU_IOCTL_DISABLE_ESCAPE_TO_ROOT, _IO('K', 21));
 DECLARE(__u32, KSU_IOCTL_LOOKUP_SYMBOLS, _IOW('K', 22, struct ksu_lookup_symbols_cmd));
+DECLARE(__u32, KSU_IOCTL_CHECK_FASTBOOTD, _IOC(_IOC_READ, 'K', 23, 0));
+DECLARE(__u32, KSU_IOCTL_GET_UID_POLICY_SNAPSHOT, _IOWR('K', 24, struct ksu_get_uid_policy_snapshot_cmd));
+DECLARE(__u32, KSU_IOCTL_GET_UID_POLICY_EVENT_FD, _IOW('K', 25, struct ksu_get_uid_policy_event_fd_cmd));
 // Other IOCTL command definitions
 DECLARE(__u32, KSU_IOCTL_GET_FULL_VERSION, _IOC(_IOC_READ, 'K', 100, 0));
 DECLARE(__u32, KSU_IOCTL_HOOK_TYPE, _IOC(_IOC_READ, 'K', 101, 0));

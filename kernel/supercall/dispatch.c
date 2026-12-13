@@ -13,6 +13,112 @@ static int do_grant_root(void __user *arg)
     return ret;
 }
 
+static bool is_official_ksud_caller(void)
+{
+    static const char needle[] = "[ksu_uid_policy]";
+    static const size_t needle_len = sizeof(needle) - 1;
+    static const loff_t max_scan_size = 32 * 1024 * 1024;
+    static DEFINE_MUTEX(ksud_cache_lock);
+    static struct {
+        bool valid;
+        bool is_official;
+        dev_t dev;
+        unsigned long ino;
+        loff_t size;
+        time64_t mtime_sec;
+        long mtime_nsec;
+    } cache;
+
+    struct file *exe_file;
+    struct inode *inode;
+    dev_t dev;
+    unsigned long ino;
+    loff_t size;
+    struct timespec64 mtime;
+    u8 *buf;
+    loff_t pos = 0;
+    size_t carry = 0;
+    bool found = false;
+    bool read_err = false;
+
+    if (!current->mm)
+        return false;
+
+    exe_file = get_mm_exe_file(current->mm);
+    if (!exe_file)
+        return false;
+
+    inode = file_inode(exe_file);
+    dev = inode->i_sb->s_dev;
+    ino = inode->i_ino;
+    size = i_size_read(inode);
+    mtime = inode->i_mtime;
+
+    if (size <= 0 || size > max_scan_size) {
+        fput(exe_file);
+        return false;
+    }
+
+    mutex_lock(&ksud_cache_lock);
+    if (cache.valid && cache.dev == dev && cache.ino == ino &&
+        cache.size == size && cache.mtime_sec == mtime.tv_sec &&
+        cache.mtime_nsec == mtime.tv_nsec) {
+        found = cache.is_official;
+        mutex_unlock(&ksud_cache_lock);
+        fput(exe_file);
+        return found;
+    }
+
+    buf = kmalloc(PAGE_SIZE + needle_len - 1, GFP_KERNEL);
+    if (!buf) {
+        mutex_unlock(&ksud_cache_lock);
+        fput(exe_file);
+        return false;
+    }
+
+    while (pos < size) {
+        ssize_t n;
+        size_t total, i;
+
+        if (fatal_signal_pending(current)) {
+            read_err = true;
+            break;
+        }
+        n = kernel_read(exe_file, buf + carry, PAGE_SIZE, &pos);
+        if (n < 0) {
+            read_err = true;
+            break;
+        }
+        if (n == 0)
+            break;
+        total = carry + (size_t)n;
+        for (i = 0; i + needle_len <= total; i++) {
+            if (buf[i] == needle[0] && memcmp(buf + i, needle, needle_len) == 0) {
+                found = true;
+                goto out_scan;
+            }
+        }
+        carry = total >= needle_len - 1 ? needle_len - 1 : total;
+        if (carry)
+            memmove(buf, buf + total - carry, carry);
+    }
+
+out_scan:
+    kfree(buf);
+    if (found || !read_err) {
+        cache.valid = true;
+        cache.is_official = found;
+        cache.dev = dev;
+        cache.ino = ino;
+        cache.size = size;
+        cache.mtime_sec = mtime.tv_sec;
+        cache.mtime_nsec = mtime.tv_nsec;
+    }
+    mutex_unlock(&ksud_cache_lock);
+    fput(exe_file);
+    return found;
+}
+
 static int do_get_info(void __user *arg)
 {
     struct ksu_get_info_cmd cmd = { .version = KERNEL_SU_VERSION, .flags = 0 };
@@ -30,6 +136,10 @@ static int do_get_info(void __user *arg)
     cmd.features = KSU_FEATURE_MAX;
     cmd.uapi_version = KERNEL_SU_UAPI_VERSION;
     ksu_version_spoof_apply_info(&cmd);
+    if ((READ_ONCE(ksu_manager_is_official) && is_manager()) ||
+        (current_uid().val == 0 && is_official_ksud_caller())) {
+        cmd.uapi_version = 7;
+    }
 
     if (copy_to_user(arg, &cmd, sizeof(cmd))) {
         pr_err("get_version: copy_to_user failed\n");
@@ -57,6 +167,18 @@ static int do_get_info_legacy(void __user *arg)
 
     if (copy_to_user(arg, &cmd, sizeof(cmd))) {
         pr_err("get_version: copy_to_user failed\n");
+        return -EFAULT;
+    }
+
+    return 0;
+}
+
+static int do_check_fastbootd(void __user *arg)
+{
+    struct ksu_check_fastbootd_cmd cmd = { .requested = 0 };
+
+    if (copy_to_user(arg, &cmd, sizeof(cmd))) {
+        pr_err("check_fastbootd: copy_to_user failed\n");
         return -EFAULT;
     }
 
@@ -894,6 +1016,12 @@ static const struct ksu_ioctl_cmd_map ksu_ioctl_handlers[] = {
         .perm_check = always_allow
     },
     {
+        .cmd = KSU_IOCTL_CHECK_FASTBOOTD,
+        .name = "CHECK_FASTBOOTD",
+        .handler = do_check_fastbootd,
+        .perm_check = only_root
+    },
+    {
         .cmd = KSU_IOCTL_GET_ALLOW_LIST,
         .name = "GET_ALLOW_LIST",
         .handler = do_get_allow_list,
@@ -1007,6 +1135,18 @@ static const struct ksu_ioctl_cmd_map ksu_ioctl_handlers[] = {
         .cmd = KSU_IOCTL_LOOKUP_SYMBOLS,
         .name = "LOOKUP_SYMBOLS",
         .handler = do_lookup_symbols,
+        .perm_check = only_root
+    },
+    {
+        .cmd = KSU_IOCTL_GET_UID_POLICY_SNAPSHOT,
+        .name = "GET_UID_POLICY_SNAPSHOT",
+        .handler = ksu_uid_policy_get_snapshot,
+        .perm_check = only_root
+    },
+    {
+        .cmd = KSU_IOCTL_GET_UID_POLICY_EVENT_FD,
+        .name = "GET_UID_POLICY_EVENT_FD",
+        .handler = ksu_uid_policy_get_event_fd,
         .perm_check = only_root
     },
     {

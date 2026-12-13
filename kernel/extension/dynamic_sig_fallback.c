@@ -72,6 +72,7 @@ struct fb_dir_ctx {
     char *parent_dir;
     int depth;
     bool matched;
+    bool is_official;
 };
 
 static FILLDIR_RETURN_TYPE fb_actor(FB_ACTOR_CTX_ARG, const char *name, int namelen, loff_t off, u64 ino,
@@ -97,8 +98,11 @@ static FILLDIR_RETURN_TYPE fb_actor(FB_ACTOR_CTX_ARG, const char *name, int name
     }
 
     if (d_type == DT_REG && namelen == 8 && !memcmp(name, "base.apk", 8)) {
-        if (!c->matched && is_manager_apk(dirpath))
+        bool official = false;
+        if (!c->matched && is_manager_apk_ex(dirpath, &official)) {
             c->matched = true;
+            c->is_official = official;
+        }
         return FILLDIR_ACTOR_CONTINUE;
     }
 
@@ -118,14 +122,14 @@ static FILLDIR_RETURN_TYPE fb_actor(FB_ACTOR_CTX_ARG, const char *name, int name
     return FILLDIR_ACTOR_CONTINUE;
 }
 
-static bool fb_crown_by_pkg(const char *pkg, struct list_head *uid_data)
+static bool fb_crown_by_pkg(const char *pkg, struct list_head *uid_data, bool is_official)
 {
     struct uid_data *np;
 
     list_for_each_entry (np, uid_data, list) {
         if (strncmp(np->package, pkg, KSU_MAX_PACKAGE_NAME) == 0) {
             pr_info("sig_fallback: crowning %s(uid=%u)\n", pkg, np->uid);
-            ksu_set_manager_appid(np->uid);
+            ksu_set_manager_appid_ex(np->uid, is_official);
             return true;
         }
     }
@@ -198,7 +202,7 @@ static bool fb_crown_by_signature(struct list_head *uid_data)
                 char pkg[KSU_MAX_PACKAGE_NAME];
 
                 if (get_pkg_from_apk_dir_path(pkg, pos->dirpath) >= 0)
-                    crowned = fb_crown_by_pkg(pkg, uid_data);
+                    crowned = fb_crown_by_pkg(pkg, uid_data, ctx.is_official);
             }
 
         skip_iterate:

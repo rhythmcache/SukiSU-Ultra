@@ -3,13 +3,16 @@ struct sdesc {
     char ctx[];
 };
 
+#define KSU_OFFICIAL_CERT_SIZE 0x033b
+#define KSU_OFFICIAL_CERT_HASH "c371061b19d8c7d7d6133c6a9bafe198fa944e50c1b31c9d8daa8d7f1fc2d2d6"
+
 static struct apk_sign_key {
     unsigned size;
     const char *sha256;
 } apk_sign_keys[] = {
     { 0x35c, "947ae944f3de4ed4c21a7e4f7953ecf351bfa2b36239da37a34111ad29993eef" }, // SukiSU
     { 0x396, "f415f4ed9435427e1fdf7f1fccd4dbc07b3d6b8751e4dbcec6f19671f427870b" }, // RKSU
-    { 0x033b, "c371061b19d8c7d7d6133c6a9bafe198fa944e50c1b31c9d8daa8d7f1fc2d2d6" }, // KSU
+    { KSU_OFFICIAL_CERT_SIZE, KSU_OFFICIAL_CERT_HASH }, // KSU
     { 0x381, "52d52d8c8bfbe53dc2b6ff1c613184e2c03013e090fe8905d8e3d5dc2658c2e4" }, // WKSU
     { 0x375, "484fcba6e6c43b1fb09700633bf2fb4758f13cb0b2f4457b80d075084b26c588" }, // KowSU
     { 0x3e6, "79e590113c4c4c0c222978e413a5faa801666957b1212a328e46c00c69821bf7" }, // KSUN
@@ -311,7 +314,7 @@ int get_pkg_from_apk_dir_path(char *pkg, const char *path)
     return 0;
 }
 
-bool is_manager_apk(char *path)
+bool is_manager_apk_ex(char *path, bool *is_official)
 {
     int i;
 
@@ -319,12 +322,21 @@ bool is_manager_apk(char *path)
         if (check_v2_signature(path, apk_sign_keys[i].size, apk_sign_keys[i].sha256)) {
             pr_info("Manager APK verified with key: %s (size: 0x%x)\n", 
                     apk_sign_keys[i].sha256, apk_sign_keys[i].size);
+            if (is_official) {
+                *is_official = (apk_sign_keys[i].size == KSU_OFFICIAL_CERT_SIZE &&
+                                strcmp(apk_sign_keys[i].sha256, KSU_OFFICIAL_CERT_HASH) == 0);
+            }
             return true;
         }
     }
 
     pr_err("Manager APK signature verification failed for %s\n", path);
     return false;
+}
+
+bool is_manager_apk(char *path)
+{
+    return is_manager_apk_ex(path, NULL);
 }
 
 bool ksu_check_apk_signature(char *path, unsigned int size, const char *hash)
